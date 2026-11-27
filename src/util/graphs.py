@@ -102,6 +102,27 @@ HATCHES = [
     "||--",
 ]
 
+DATASET_RENAMES = {
+    "ceri": "CeRI",
+    "wikidisputes": "WikiDisputes",
+    "wikiconv": "WikiConv",
+    "fora": "Fora",
+    "umod": "UMOD",
+    "wikitactics": "WikiTactics",
+    "whow": "WHoW",
+    "iq2": "IQ2",
+    "cmv_awry": "CMV-Awry",
+}
+
+MODEL_RENAMES = {
+    "llama8b": "LLaMa-8B",
+    "llama70b": "LLaMa-70B",
+    "qwen7b": "Qwen-7B",
+    "qwen32b": "Qwen-32B",
+    "olmo7b": "OLMo-7B",
+    "olmo32b": "OLMo-32B"
+}
+
 # Visually distinct line styles, as (offset, (on, off, ...)) dash tuples so
 # every pattern is explicit. Patterns scale with linewidth (matplotlib's
 # lines.scale_dashes), so they stay distinct at any line weight.
@@ -147,18 +168,20 @@ def seaborn_setup() -> None:
             "text.latex.preamble": r"\usepackage{newtxtext,newtxmath}",
             "font.size": 18,
             "axes.titlesize": 26,
-            "axes.labelsize": 22,
-            "xtick.labelsize": 20,
-            "ytick.labelsize": 20,
-            "legend.fontsize": 22,
-            "legend.title_fontsize": 22,
-            "figure.titlesize": 26,
-            "figure.labelsize": 22,
+            "axes.labelsize": 26,
+            "xtick.labelsize": 26,
+            "ytick.labelsize": 18,
+            "legend.fontsize": 24,
+            "legend.title_fontsize": 26,
+            "figure.titlesize": 30,
+            "figure.labelsize": 26,
             # Subplots
             "figure.subplot.wspace": 0.3,
             "figure.subplot.hspace": 0.7,
             "figure.subplot.bottom": 0.2,
+            "figure.constrained_layout.h_pad": 0.07,
             # Axes
+            "axes.titlepad": 12,
             "axes.linewidth": 0.8,
             "axes.edgecolor": "black",
             "axes.grid": False,
@@ -199,3 +222,8 @@ def save_plot(path: Path) -> None:
     plt.savefig(path, bbox_inches="tight", dpi=300)
     print(f"Figure saved to {path.resolve()}")
     plt.close()
+
+
+def display_model_name(model: str) -> str:
+    """Display name for a raw model name (as returned by model_name_from_path)."""
+    return MODEL_RENAMES.get(model.lower(), model)

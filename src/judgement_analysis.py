@@ -24,7 +24,12 @@ import seaborn as sns
 
 import util.io
 import util.graphs
-from util.graphs import COLORBLIND_PALETTE, HATCHES
+from util.graphs import (
+    COLORBLIND_PALETTE,
+    HATCHES,
+    DATASET_RENAMES,
+    display_model_name,
+)
 from llm_test import normalize_binary_response
 
 # (task_name, truth_column, datasets_to_exclude)
@@ -146,9 +151,7 @@ def compute_model_rates(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
     rows = []
     for model, df in frames.items():
         valid = df.dropna(subset=["response_binary"])
-        rates = (
-            valid.groupby("dataset")["response_binary"].mean().reset_index()
-        )
+        rates = valid.groupby("dataset")["response_binary"].mean().reset_index()
         rates = rates.rename(columns={"response_binary": "positive_rate"})
         rates["judge"] = model
         rows.append(rates)
@@ -159,9 +162,6 @@ def compute_model_rates(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
     )
 
 
-# ---------------------------------------------------------------------------
-# Caching
-# ---------------------------------------------------------------------------
 def load_task_rates(
     files: list[Path],
     truth_column: str,
@@ -185,8 +185,7 @@ def load_task_rates(
 
     human_cache = cache_dir / f"human_rates_{task_name}.parquet"
     model_caches = {
-        m: cache_dir / f"model_rates_{task_name}_{m}.parquet"
-        for m in model_files
+        m: cache_dir / f"model_rates_{task_name}_{m}.parquet" for m in model_files
     }
 
     human_cached = human_cache.is_file()
@@ -221,9 +220,6 @@ def load_task_rates(
     return human_rates, pd.concat(model_rates, ignore_index=True)
 
 
-# ---------------------------------------------------------------------------
-# Plotting
-# ---------------------------------------------------------------------------
 def plot_llm_vs_human(
     human_rates: pd.DataFrame,
     model_rates: pd.DataFrame,
@@ -233,6 +229,10 @@ def plot_llm_vs_human(
     model_hatch: dict,
     title: str,
 ) -> None:
+    """
+    Expects model_rates["judge"] to hold display names (see main()), matching
+    the keys of model_color / model_hatch.
+    """
     plot_df = pd.concat([human_rates, model_rates], ignore_index=True)
 
     if plot_df.empty:
@@ -241,8 +241,9 @@ def plot_llm_vs_human(
 
     models = sorted(model_rates["judge"].unique())
     judge_order = [HUMAN_LABEL] + models
+    plot_df["dataset"] = plot_df["dataset"].replace(DATASET_RENAMES)
     dataset_order = sorted(plot_df["dataset"].unique())
-    plot_df.positive_rate = plot_df.positive_rate * 100
+    plot_df["positive_rate"] = plot_df["positive_rate"] * 100
 
     # Human always gets its own fixed black/unhatched style; every model
     # reuses the exact color+hatch assigned to it in build_model_styles(),
@@ -267,7 +268,7 @@ def plot_llm_vs_human(
             patch.set_edgecolor("black")
 
     ax.set_xlabel("Dataset")
-    ax.set_ylabel(r"\% Positive interventions")
+    ax.set_ylabel(r"\% Interventions")
     ax.set_ylim(0, 100)
     ax.tick_params(axis="x", rotation=45)
     for label in ax.get_xticklabels():
@@ -279,28 +280,24 @@ def plot_llm_vs_human(
     restyle_legend(ax, judge_order, hatches)
 
     plt.tight_layout()
-    util.graphs.save_plot(
-        graph_dir / f"llm_human_judgement_by_dataset_{task_name}.png"
-    )
+    util.graphs.save_plot(graph_dir / f"llm_human_judgement_by_dataset_{task_name}.png")
 
 
-# ---------------------------------------------------------------------------
-# Orchestration
-# ---------------------------------------------------------------------------
 def main(annotations_dir: Path, graph_dir: Path, cache_dir: Path) -> None:
     util.graphs.seaborn_setup()
     graph_dir.mkdir(parents=True, exist_ok=True)
 
     # Discover every model across every task first, so a model gets the
     # exact same color+hatch everywhere, regardless of which task or which
-    # graph it happens to show up in.
+    # graph it happens to show up in. Styles are keyed by display name, since
+    # that is what the plotted data holds after renaming below.
     task_files = {
         task_name: discover_files(annotations_dir, task_name)
         for task_name, _, _ in TASKS
     }
     all_models = sorted(
         {
-            model_name_from_path(f)
+            display_model_name(model_name_from_path(f))
             for files in task_files.values()
             for f in files
         }
@@ -321,6 +318,8 @@ def main(annotations_dir: Path, graph_dir: Path, cache_dir: Path) -> None:
             task_name,
             cache_dir,
         )
+        # rename after loading, so cache files stay keyed by raw model names
+        model_rates["judge"] = model_rates["judge"].map(display_model_name)
 
         plot_llm_vs_human(
             human_rates,
@@ -330,7 +329,7 @@ def main(annotations_dir: Path, graph_dir: Path, cache_dir: Path) -> None:
             model_color,
             model_hatch,
             title=(
-                "Unlike humans, LLMs are influenced by discussion domain "
+                "Unlike Humans, LLMs Are Influenced by Discussion Domain "
                 f"({task_name.capitalize()})."
             ),
         )

@@ -25,7 +25,7 @@ import matplotlib.patches as mpatches
 
 import util.io
 import util.graphs
-from util.graphs import COLORBLIND_PALETTE, HATCHES, MARKERS
+from util.graphs import COLORBLIND_PALETTE, HATCHES, MARKERS, DATASET_RENAMES
 
 MAX_COMMENTS_PER_DISCUSSION = 500
 MAX_WORDS_PER_COMMENT = 500
@@ -42,18 +42,6 @@ WRITTEN_DATASETS = [
 SPOKEN_DATASETS = ["Fora", "IQ2", "WHoW"]
 ALL_DATASETS = WRITTEN_DATASETS + SPOKEN_DATASETS
 
-DATASET_RENAMES = {
-    "ceri": "CeRI",
-    "wikidisputes": "WikiDisputes",
-    "wikiconv": "WikiConv",
-    "fora": "Fora",
-    "umod": "UMOD",
-    "wikitactics": "WikiTactics",
-    "whow": "WHoW",
-    "iq2": "IQ2",
-    "cmv_awry": "CMV-Awry",
-}
-EXCLUDED_DATASETS = {"vmd"}
 MODERATION_EXCLUDED_DATASETS = {"UMOD", "WikiDisputes"}
 
 
@@ -113,7 +101,6 @@ def _cache_path(cache_dir: Path, name: str) -> Path:
 
 def _prepare_chunk(chunk: pd.DataFrame) -> pd.DataFrame:
     """Filter, rename, and reduce the raw text to a word count per chunk."""
-    chunk = chunk[~chunk["dataset"].isin(EXCLUDED_DATASETS)].copy()
     chunk["dataset"] = chunk["dataset"].replace(DATASET_RENAMES)
     if "text" in chunk.columns:
         # Same result as len(x.split()), but vectorized
