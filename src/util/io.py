@@ -20,6 +20,7 @@ import queue
 import math
 import subprocess
 from pathlib import Path
+from typing import Callable
 
 import pandas as pd
 from tqdm.auto import tqdm
@@ -37,21 +38,42 @@ def writer_thread_func(write_queue: queue.Queue, out_path: Path):
 
 
 def progress_load_csv(
-    csv_path: Path | str
+    csv_path: Path | str,
+    *,
+    usecols: list[str] | None = None,
+    dtype: dict | None = None,
+    chunk_fn: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+    **read_csv_kwargs,
 ) -> pd.DataFrame:
-    chunksize = 100000
-    return pd.concat(
-        [
-            chunk
-            for chunk in tqdm(
-                pd.read_csv(csv_path, chunksize=chunksize),
-                desc="Loading dataset",
-                total=get_num_chunks(csv_path, chunksize) * 60 / 100,
-                bar_format="{l_bar}{bar} {percentage:.0f}%",
-                leave=False,
-            )
-        ]
-    )
+    """
+    Load a CSV in chunks with a progress bar.
+
+    :param usecols: Only parse these columns.
+    :param dtype: Explicit dtypes, avoids allocating wide defaults.
+    :param chunk_fn: Applied to every chunk before it is kept, so that
+        expensive columns (e.g. raw text) can be reduced or dropped
+        before the chunks are concatenated.
+    :param read_csv_kwargs: Passed through to ``pd.read_csv`` (e.g. sep).
+    """
+    chunksize = 100_000
+    chunks = []
+    for chunk in tqdm(
+        pd.read_csv(
+            csv_path,
+            chunksize=chunksize,
+            usecols=usecols,
+            dtype=dtype,
+            **read_csv_kwargs,
+        ),
+        desc="Loading dataset",
+        total=get_num_chunks(csv_path, chunksize) * 60 / 100,
+        bar_format="{l_bar}{bar} {percentage:.0f}%",
+        leave=False,
+    ):
+        if chunk_fn is not None:
+            chunk = chunk_fn(chunk)
+        chunks.append(chunk)
+    return pd.concat(chunks, ignore_index=True)
 
 
 def get_num_chunks(file_path: Path, chunk_size: int) -> int:
@@ -62,6 +84,39 @@ def get_num_chunks(file_path: Path, chunk_size: int) -> int:
         ["wc", "-l", str(file_path)], capture_output=True, text=True
     )
     return math.ceil(int(result.stdout.strip().split()[0]) / chunk_size)
+
+
+def write_cache(df: pd.DataFrame, cache_file: Path) -> None:
+    """
+    Write a DataFrame to a Parquet cache file. Writes to a temp file first
+    so an interrupted run never leaves a partial file that would later be
+    mistaken for a valid cache.
+    """
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_file = cache_file.with_suffix(cache_file.suffix + ".tmp")
+    df.to_parquet(tmp_file, index=False)
+    tmp_file.replace(cache_file)
+
+
+def load_or_compute(
+    cache_file: Path,
+    compute_fn: Callable[[], pd.DataFrame],
+    *,
+    label: str | None = None,
+) -> pd.DataFrame:
+    """
+    Return the cached DataFrame if the cache file exists, otherwise compute
+    it, cache it, and return it. Caches are never invalidated automatically;
+    delete the file to force a recompute.
+    """
+    label = label or cache_file.stem
+    if cache_file.is_file():
+        print(f"Using cached {label} from {cache_file}")
+        return pd.read_parquet(cache_file)
+    df = compute_fn()
+    write_cache(df, cache_file)
+    print(f"Cached {label} to {cache_file}")
+    return df
 
 
 def _append_batch_to_csv(

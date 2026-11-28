@@ -15,36 +15,6 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 # You may contact the author at dim.tsirmpas@aueb.gr
-
-"""
-judgement_analysis.py
-
-Two graphs, built on top of the same `llm_intervention_<model>_timing_<task>.csv`
-files already produced by the inference pipeline and consumed by llm_test.py:
-
-  1. Judgement frequency by model and dataset
-     A count plot of the LLM's binary judgements (No / Yes), grouped by
-     dataset and coloured by model, so you can see how often each model
-     says "yes" vs "no" on each dataset.
-
-  2. LLM vs human judgements by dataset
-     A grouped bar chart comparing the "positive judgement rate" (fraction
-     of Yes / 1 judgements) of the human ground truth (the task's truth
-     column, e.g. should_intervene / is_moderator) against every model's
-     predictions, per dataset.
-
-Both graphs are produced once per task ("prediction" and "detection"), the
-same two tasks llm_test.py already handles, using the same file-discovery
-and response-normalization logic so results stay consistent with the rest
-of the analysis pipeline.
-
-Usage
------
-python judgement_analysis.py \\
-    --annotation-dir data/llm_output \\
-    --graph-dir graphs
-"""
-
 import argparse
 from pathlib import Path
 
@@ -52,8 +22,14 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 
+import util.io
 import util.graphs
-from util.graphs import COLORBLIND_PALETTE, HATCHES
+from util.graphs import (
+    COLORBLIND_PALETTE,
+    HATCHES,
+    DATASET_RENAMES,
+    display_model_name,
+)
 from llm_test import normalize_binary_response
 
 # (task_name, truth_column, datasets_to_exclude)
@@ -122,21 +98,20 @@ def load_task_frames(
     Keeps 'conv_id' too, when present, so human ground truth can be
     deduplicated across model files later on.
     """
+    wanted = {"dataset", "response", truth_column, "conv_id"}
     frames = {}
     for file_path in files:
         model = model_name_from_path(file_path)
-        df = pd.read_csv(file_path)
+        # Only parse the columns we need, never the discussion text
+        df = pd.read_csv(file_path, usecols=lambda c: c in wanted)
 
         if exclude_datasets:
             df = df[~df["dataset"].isin(exclude_datasets)]
 
-        keep_cols = ["dataset", "response", truth_column]
-        if "conv_id" in df.columns:
-            keep_cols.append("conv_id")
-        df = df[keep_cols].copy()
-
+        df = df.copy()
         df["response_binary"] = df["response"].apply(normalize_binary_response)
         df["truth_binary"] = df[truth_column].apply(normalize_binary_response)
+        df = df.drop(columns=["response", truth_column])
 
         frames[model] = df
 
@@ -176,9 +151,7 @@ def compute_model_rates(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
     rows = []
     for model, df in frames.items():
         valid = df.dropna(subset=["response_binary"])
-        rates = (
-            valid.groupby("dataset")["response_binary"].mean().reset_index()
-        )
+        rates = valid.groupby("dataset")["response_binary"].mean().reset_index()
         rates = rates.rename(columns={"response_binary": "positive_rate"})
         rates["judge"] = model
         rows.append(rates)
@@ -189,20 +162,77 @@ def compute_model_rates(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
     )
 
 
+def load_task_rates(
+    files: list[Path],
+    truth_column: str,
+    exclude_datasets: set[str],
+    task_name: str,
+    cache_dir: Path,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Returns (human_rates, model_rates) for a task, reading each from its own
+    cache file where possible:
+
+      human_rates_<task>.parquet         one per task
+      model_rates_<task>_<model>.parquet one per (task, model)
+
+    Existing cache files are always used; delete them to recompute. Note
+    the human cache pools every model file of the task, so delete it too
+    when adding, removing or changing model files. Annotation files are
+    only read if some cache file is missing.
+    """
+    model_files = {model_name_from_path(f): f for f in files}
+
+    human_cache = cache_dir / f"human_rates_{task_name}.parquet"
+    model_caches = {
+        m: cache_dir / f"model_rates_{task_name}_{m}.parquet" for m in model_files
+    }
+
+    human_cached = human_cache.is_file()
+    uncached_models = [m for m in model_files if not model_caches[m].is_file()]
+
+    # The human rates pool every file, so a missing human cache needs them all
+    to_load = uncached_models if human_cached else list(model_files)
+    frames = load_task_frames(
+        [model_files[m] for m in to_load], truth_column, exclude_datasets
+    )
+
+    if human_cached:
+        print(f"Using cached human rates from {human_cache}")
+        human_rates = pd.read_parquet(human_cache)
+    else:
+        human_rates = compute_human_rates(frames)
+        util.io.write_cache(human_rates, human_cache)
+        print(f"Cached human rates to {human_cache}")
+
+    model_rates = []
+    for model in sorted(model_files):
+        cache_file = model_caches[model]
+        if model in uncached_models:
+            rates = compute_model_rates({model: frames[model]})
+            util.io.write_cache(rates, cache_file)
+            print(f"Cached '{model}' rates to {cache_file}")
+        else:
+            print(f"Using cached '{model}' rates from {cache_file}")
+            rates = pd.read_parquet(cache_file)
+        model_rates.append(rates)
+
+    return human_rates, pd.concat(model_rates, ignore_index=True)
+
+
 def plot_llm_vs_human(
-    frames: dict[str, pd.DataFrame],
+    human_rates: pd.DataFrame,
+    model_rates: pd.DataFrame,
     task_name: str,
     graph_dir: Path,
     model_color: dict,
     model_hatch: dict,
     title: str,
 ) -> None:
-    if not frames:
-        print(f"[info] No files for '{task_name}' human-vs-LLM graph.")
-        return
-
-    human_rates = compute_human_rates(frames)
-    model_rates = compute_model_rates(frames)
+    """
+    Expects model_rates["judge"] to hold display names (see main()), matching
+    the keys of model_color / model_hatch.
+    """
     plot_df = pd.concat([human_rates, model_rates], ignore_index=True)
 
     if plot_df.empty:
@@ -211,8 +241,9 @@ def plot_llm_vs_human(
 
     models = sorted(model_rates["judge"].unique())
     judge_order = [HUMAN_LABEL] + models
+    plot_df["dataset"] = plot_df["dataset"].replace(DATASET_RENAMES)
     dataset_order = sorted(plot_df["dataset"].unique())
-    plot_df.positive_rate = plot_df.positive_rate * 100
+    plot_df["positive_rate"] = plot_df["positive_rate"] * 100
 
     # Human always gets its own fixed black/unhatched style; every model
     # reuses the exact color+hatch assigned to it in build_model_styles(),
@@ -220,7 +251,7 @@ def plot_llm_vs_human(
     palette = {HUMAN_LABEL: HUMAN_COLOR, **{m: model_color[m] for m in models}}
     hatches = {HUMAN_LABEL: HUMAN_HATCH, **{m: model_hatch[m] for m in models}}
 
-    plt.figure(figsize=(9, 5.5))
+    plt.figure()
     ax = sns.barplot(
         data=plot_df,
         x="dataset",
@@ -237,7 +268,7 @@ def plot_llm_vs_human(
             patch.set_edgecolor("black")
 
     ax.set_xlabel("Dataset")
-    ax.set_ylabel(r"\% Positive interventions")
+    ax.set_ylabel(r"\% Interventions")
     ax.set_ylim(0, 100)
     ax.tick_params(axis="x", rotation=45)
     for label in ax.get_xticklabels():
@@ -249,28 +280,24 @@ def plot_llm_vs_human(
     restyle_legend(ax, judge_order, hatches)
 
     plt.tight_layout()
-    util.graphs.save_plot(
-        graph_dir / f"llm_human_judgement_by_dataset_{task_name}.png"
-    )
+    util.graphs.save_plot(graph_dir / f"llm_human_judgement_by_dataset_{task_name}.png")
 
 
-# ---------------------------------------------------------------------------
-# Orchestration
-# ---------------------------------------------------------------------------
-def main(annotations_dir: Path, graph_dir: Path) -> None:
+def main(annotations_dir: Path, graph_dir: Path, cache_dir: Path) -> None:
     util.graphs.seaborn_setup()
     graph_dir.mkdir(parents=True, exist_ok=True)
 
     # Discover every model across every task first, so a model gets the
     # exact same color+hatch everywhere, regardless of which task or which
-    # graph it happens to show up in.
+    # graph it happens to show up in. Styles are keyed by display name, since
+    # that is what the plotted data holds after renaming below.
     task_files = {
         task_name: discover_files(annotations_dir, task_name)
         for task_name, _, _ in TASKS
     }
     all_models = sorted(
         {
-            model_name_from_path(f)
+            display_model_name(model_name_from_path(f))
             for files in task_files.values()
             for f in files
         }
@@ -284,16 +311,25 @@ def main(annotations_dir: Path, graph_dir: Path) -> None:
             continue
 
         print(f"\n=== {task_name} ({len(files)} model file(s)) ===")
-        frames = load_task_frames(files, truth_column, exclude_datasets)
+        human_rates, model_rates = load_task_rates(
+            files,
+            truth_column,
+            exclude_datasets,
+            task_name,
+            cache_dir,
+        )
+        # rename after loading, so cache files stay keyed by raw model names
+        model_rates["judge"] = model_rates["judge"].map(display_model_name)
 
         plot_llm_vs_human(
-            frames,
+            human_rates,
+            model_rates,
             task_name,
             graph_dir,
             model_color,
             model_hatch,
             title=(
-                "Unlike humans, LLMs are influenced by discussion domain "
+                "Unlike Humans, LLMs Are Influenced by Discussion Domain "
                 f"({task_name.capitalize()})."
             ),
         )
@@ -321,10 +357,20 @@ if __name__ == "__main__":
         required=True,
         help="Directory where graphs will be saved.",
     )
+    parser.add_argument(
+        "--cache-dir",
+        type=str,
+        required=True,
+        help=(
+            "Directory for cached calculations (one file per calculation). "
+            "Existing cache files are always used; delete them to recompute."
+        ),
+    )
 
     args = parser.parse_args()
 
     main(
         annotations_dir=Path(args.annotation_dir),
         graph_dir=Path(args.graph_dir),
+        cache_dir=Path(args.cache_dir),
     )

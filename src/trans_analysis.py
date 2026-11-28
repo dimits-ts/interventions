@@ -1,3 +1,20 @@
+# Intervention Detection in Discussions
+# Copyright (C) 2026 Dimitris Tsirmpas
+
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# You may contact the author at dim.tsirmpas@aueb.gr
 import argparse
 from pathlib import Path
 
@@ -21,8 +38,6 @@ def main(input_dir: Path, graph_dir: Path, tables_dir: Path):
 
 
 def plot_metrics(df):
-    sns.set_theme(style="whitegrid")
-
     # Convert to long format
     df_long = df.melt(
         id_vars="Threshold",
@@ -31,10 +46,10 @@ def plot_metrics(df):
         value_name="value",
     )
 
-    fig, ax = plt.subplots(figsize=(6, 4))
+    fig, ax = plt.subplots()
 
     # Colorblind-friendly palette
-    palette = sns.color_palette("colorblind", 3)
+    palette = util.graphs.COLORBLIND_PALETTE
 
     # Plot lines
     sns.lineplot(
@@ -60,8 +75,8 @@ def plot_metrics(df):
         )
 
     # Labels and limits
-    ax.set_xlabel("Threshold", fontsize=12)
-    ax.set_ylabel("Score", fontsize=12)
+    ax.set_xlabel("Threshold")
+    ax.set_ylabel("Score")
     ax.set_xlim(-0.01, 1.1)
     ax.set_ylim(0, 1.1)
 

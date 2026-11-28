@@ -1,3 +1,20 @@
+# Intervention Detection in Discussions
+# Copyright (C) 2026 Dimitris Tsirmpas
+
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# You may contact the author at dim.tsirmpas@aueb.gr
 import argparse
 from pathlib import Path
 
@@ -299,12 +316,13 @@ def plot_combined_llm_barplot(
 
     plot_df = pd.DataFrame(rows)
 
-    plt.figure(figsize=(7, 5))
+    plt.figure()
 
     ax = sns.countplot(
         data=plot_df,
         x="response",
         hue="model",
+        palette=util.graphs.COLORBLIND_PALETTE
     )
 
     ax.set_xticks([0, 1])
@@ -316,7 +334,7 @@ def plot_combined_llm_barplot(
     plt.xlabel("LLM Response")
     plt.ylabel("Count")
     plt.title(
-        f"LLM Binary Response Distribution – " f"{task_name.capitalize()}"
+        f"LLM Binary Response Distribution - " f"{task_name.capitalize()}"
     )
 
     plt.tight_layout()
